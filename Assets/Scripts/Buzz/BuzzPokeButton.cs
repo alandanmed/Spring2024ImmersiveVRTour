@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 
@@ -11,6 +12,8 @@ namespace EmpathyBytes.Buzz
     {
         public UnityEvent OnPressed = new UnityEvent();
         public Vector2 Size { get; private set; }
+        /// <summary>When true only a controller laser + trigger presses this button (used for keyboard keys).</summary>
+        public bool LaserOnly;
 
         private TextMesh label;
         private MeshRenderer labelRenderer;
@@ -101,7 +104,7 @@ namespace EmpathyBytes.Buzz
                 var lb = labelRenderer.localBounds;
                 if (lb.size.x > 0.001f)
                 {
-                    float s = Mathf.Min(1f, (Size.x - 0.05f) / lb.size.x, (Size.y - 0.02f) / Mathf.Max(lb.size.y, 0.001f));
+                    float s = Mathf.Min(1f, Size.x * 0.9f / lb.size.x, Size.y * 0.75f / Mathf.Max(lb.size.y, 0.001f));
                     label.transform.localScale = Vector3.one * s;
                     label.transform.localPosition = new Vector3(-lb.center.x * s, -lb.center.y * s, -0.001f);
                     fitPending = false;
@@ -109,15 +112,29 @@ namespace EmpathyBytes.Buzz
             }
 
             bool hovering = false, inside = false;
-            foreach (var tip in BuzzTouchers.Tips())
+            foreach (var tip in LaserOnly ? new List<Transform>() : BuzzTouchers.Tips())
             {
                 if (tip == null) continue;
                 Vector3 p = transform.InverseTransformPoint(tip.position);
-                bool overFace = Mathf.Abs(p.x) < Size.x * 0.5f + 0.01f && Mathf.Abs(p.y) < Size.y * 0.5f + 0.01f;
+                bool overFace = Mathf.Abs(p.x) < Size.x * 0.5f + 0.02f && Mathf.Abs(p.y) < Size.y * 0.5f + 0.02f;
                 if (!overFace) continue;
-                if (p.z > -0.07f && p.z < 0.04f) { hovering = true; }
-                if (p.z > -0.015f && p.z < 0.04f) inside = true;        // fingertip has pushed into the button
+                if (p.z > -0.10f && p.z < 0.08f) { hovering = true; }
+                if (p.z > -0.03f && p.z < 0.08f) inside = true;        // fingertip has pushed into the button
             }
+            // Controller lasers: point at the button, squeeze the trigger.
+            bool laserClick = false;
+            foreach (var pt in BuzzTouchers.Pointers())
+            {
+                if (!new Plane(transform.forward, transform.position).Raycast(pt.ray, out float d) || d <= 0f || d > 4f) continue;
+                Vector3 lp = transform.InverseTransformPoint(pt.ray.GetPoint(d));
+                if (Mathf.Abs(lp.x) < Size.x * 0.5f + 0.003f && Mathf.Abs(lp.y) < Size.y * 0.5f + 0.003f)
+                {
+                    BuzzTouchers.ReportHit(pt.node, d);
+                    hovering = true;
+                    if (pt.triggerDown) laserClick = true;
+                }
+            }
+            if (laserClick && Time.time - lastPress > Cooldown) Press();
             if (!hovering) armed = true;                               // re-arm once the finger leaves
             if (inside && armed && Time.time - lastPress > Cooldown) { armed = false; Press(); }
 
@@ -132,7 +149,7 @@ namespace EmpathyBytes.Buzz
                 }
             }
 #endif
-            Color target = hovering ? hoverColor : idleColor;
+            Color target = hovering ? (LaserOnly ? new Color(0.2f, 0.85f, 1f) : hoverColor) : idleColor;
             if (fillMat.HasProperty("_BaseColor")) fillMat.SetColor("_BaseColor", target);
             if (fillMat.HasProperty("_Color")) fillMat.SetColor("_Color", target);
             float press = (Time.time - lastPress) < 0.15f ? 0.94f : 1f;

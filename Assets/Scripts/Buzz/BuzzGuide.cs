@@ -43,6 +43,10 @@ namespace EmpathyBytes.Buzz
 
         /// <summary>The most recent answer, so a Repeat button can show or speak it again.</summary>
         public string LastReply { get; private set; } = "";
+        /// <summary>Size of the speech bubble relative to normal; the tour controller ties it to Buzz's zoom.</summary>
+        public float BubbleScale { get; set; } = 1f;
+        private float bubbleW = 1f;
+        private int factIndex;
 
         private string sceneContext = "";
         private TextMesh bubble;
@@ -153,14 +157,21 @@ namespace EmpathyBytes.Buzz
                 if (!first)
                 {
                     headTop = float.IsNaN(headTop) ? b.max.y : Mathf.Lerp(headTop, b.max.y, Time.deltaTime * 8f);
-                    anchor = new Vector3(b.center.x, headTop, b.center.z);
+                    anchor = new Vector3(transform.position.x, headTop, transform.position.z);   // centred on Buzz himself (his raised wave arm would pull a bounds centre sideways)
                 }
             }
-            bubbleRoot.position = anchor + Vector3.up * bubbleGap;
+            bubbleRoot.localScale = Vector3.one * BubbleScale;
+            bubbleRoot.position = anchor + Vector3.up * bubbleGap * BubbleScale;
             if (cam != null)
             {
                 Vector3 dir = bubbleRoot.position - cam.transform.position; dir.y = 0f;
-                if (dir.sqrMagnitude > 0.0001f) bubbleRoot.rotation = Quaternion.LookRotation(dir);
+                if (dir.sqrMagnitude > 0.0001f)
+                {
+                    bubbleRoot.rotation = Quaternion.LookRotation(dir);
+                    // Bubble sits right above his head.
+                    Vector3 right = Vector3.Cross(Vector3.up, dir.normalized);
+                    bubbleRoot.position -= right * Mathf.Max(0f, bubbleW * 0.5f - 0.6f) * BubbleScale;   // centred over his head; only nudged left if it would reach the menu
+                }
             }
 
             // After the text mesh has been built (one frame after it changes), size the bubble around the whole answer.
@@ -172,6 +183,7 @@ namespace EmpathyBytes.Buzz
                     const float pad = 0.1f, tailH = 0.16f, outline = 0.025f;
                     float s = Mathf.Min(1f, (bubbleMaxWidth - 2f * pad) / lb.size.x, (bubbleMaxHeight - 2f * pad) / lb.size.y);
                     float w = lb.size.x * s + 2f * pad, h = lb.size.y * s + 2f * pad;
+                    bubbleW = w;
                     float cy = tailH + h * 0.5f;
                     panelT.localScale = new Vector3(w, h, 1f); panelT.localPosition = new Vector3(0f, cy, 0.02f);
                     outlineT.localScale = new Vector3(w + 2f * outline, h + 2f * outline, 1f); outlineT.localPosition = new Vector3(0f, cy, 0.03f);
@@ -235,7 +247,36 @@ namespace EmpathyBytes.Buzz
         // Offline demo: best keyword match among knowledge paragraphs, otherwise admit uncertainty.
         private string OfflineAnswer(string question)
         {
-            const string unsure = "I'm not sure about that one. Ask a tour team member!";
+            const string unsure = "Good question! I can't look that up on this headset yet. Try asking about the rooms, Georgia Tech, or the tour, or ask a tour team member.";
+            string ql = question.ToLowerInvariant();
+            string[] facts =
+            {
+                "Georgia Tech was founded in 1885 in Atlanta as the Georgia School of Technology.",
+                "I'm a yellow jacket! Gold and white are our school colors.",
+                "The Ramblin' Wreck, a vintage Ford, leads our football team onto the field.",
+                "Georgia Tech hosted athletes for the 1996 Olympic Games right on campus.",
+                "Tech Tower is one of the oldest buildings on campus and a symbol of Georgia Tech."
+            };
+            if (ql.Contains("room about") || ql.Contains("this room") || ql.Contains("this area"))
+                return "Look around! " + (string.IsNullOrEmpty(sceneContext) ? "You're exploring a space on the tour." : sceneContext) + " Poke the glowing markers and artifacts to learn about what's here.";
+            var qw = new System.Collections.Generic.HashSet<string>(ql.Split(new[] { ' ', ',', '.', '?', '!', '\'', '"' }, StringSplitOptions.RemoveEmptyEntries));
+            bool Has(params string[] ws) { foreach (var w in ws) if (qw.Contains(w)) return true; return false; }
+            if (Has("hi", "hello", "hey", "hiya", "yo")) return "Hi there! I'm Buzz, your Georgia Tech tour guide. Ask me about the tour, the rooms, or Georgia Tech!";
+            if (Has("thanks", "thank")) return "You're welcome! Ask me anything else about the tour.";
+            if (Has("bye", "goodbye")) return "See you around campus! Press Say goodbye or B when you're ready.";
+            if (ql.Contains("your name") || ql.Contains("who are you") || ql.Contains("what are you") || Has("mascot"))
+                return "I'm Buzz, the Georgia Tech yellow jacket mascot, and I'm your guide on this tour!";
+            if (Has("paper", "museum")) return "The Paper Museum is one of the rooms on this tour. Poke its marker on the map to step inside and look around.";
+            if (Has("olympic", "olympics", "1996")) return "The 1996 Olympics room looks back at the Games, when Georgia Tech hosted athletes right on campus.";
+            if (Has("music")) return "The Student Center's Music Room is on this tour. Poke its marker on the map to visit.";
+            if (Has("reading", "archive", "archives", "crosland")) return "The Archive Reading Room is inside Crosland Tower and holds many of Georgia Tech's archives.";
+            if (Has("map", "marker", "markers", "teleport", "move", "walk")) return "Poke or aim at a glowing marker on the map to visit a room. Press Say goodbye first if I'm in the way!";
+            if (Has("football", "ramblin", "wreck")) return "The Ramblin' Wreck, a vintage Ford, leads our football team onto the field. Go Jackets!";
+            if (Has("colors", "color", "gold", "white")) return "Our school colors are gold and white. I'm a yellow jacket, so I match!";
+            if (ql.Contains("fun fact") || ql.Contains("georgia tech"))
+                return facts[factIndex++ % facts.Length];
+            if (ql.Contains("what can i do") || ql.Contains("this tour"))
+                return "Visit rooms like the Paper Museum and the 1996 Olympics room by poking the glowing markers on the map. You can ask me anything from my menu!";
             if (knowledgeBase == null) return unsure;
             var words = question.ToLowerInvariant().Split(new[] { ' ', ',', '.', '?', '!', '"', '\'' }, StringSplitOptions.RemoveEmptyEntries);
             string best = null; int bestScore = 0;
